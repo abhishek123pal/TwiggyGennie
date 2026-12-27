@@ -1,0 +1,186 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DietType {
+  veg
+  jain
+  eggetarian
+  nonveg
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  PREPARING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum ConfirmationStatus {
+  PENDING
+  CONSUMED
+  INVALIDATED
+  EXPIRED
+}
+
+enum ChatTurnStatus {
+  IDLE
+  STREAMING
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String?  @unique
+  passwordHash String?
+  isEvalUser   Boolean  @default(false)
+  diet         DietType
+  allergens    String[]
+  city         String
+  budget       Int
+  createdAt    DateTime @default(now())
+
+  carts         Cart[]
+  orders        Order[]
+  confirmations OrderConfirmation[]
+  chatThreads   ChatThread[]
+}
+
+model Restaurant {
+  id          String  @id
+  name        String
+  city        String
+  cuisine     String
+  description String
+  lat         Float
+  lng         Float
+  rating      Float
+  openHours   String
+  isOpen      Boolean
+  priceBand   Int
+
+  dishes Dish[]
+  carts  Cart[]
+  orders Order[]
+}
+
+model Dish {
+  id           String   @id
+  restaurantId String
+  name         String
+  dietType     DietType
+  jainFriendly Boolean
+  spiceLevel   Int
+  allergens    String[]
+  price        Int
+  prepMinutes  Int
+  rating       Float
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id])
+  cartItems  CartItem[]
+
+  @@index([restaurantId])
+}
+
+model Cart {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  restaurantId String?
+  version      Int      @default(1)
+  cartHash     String
+  updatedAt    DateTime @updatedAt
+
+  user          User                @relation(fields: [userId], references: [id])
+  restaurant    Restaurant?         @relation(fields: [restaurantId], references: [id])
+  items         CartItem[]
+  confirmations OrderConfirmation[]
+}
+
+model CartItem {
+  id       String @id @default(cuid())
+  cartId   String
+  dishId   String
+  quantity Int
+
+  cart Cart @relation(fields: [cartId], references: [id])
+  dish Dish @relation(fields: [dishId], references: [id])
+
+  @@unique([cartId, dishId])
+}
+
+model OrderConfirmation {
+  id                       String             @id @default(cuid())
+  userId                   String
+  cartId                   String
+  cartVersion              Int
+  cartHash                 String
+  totalAmount              Int
+  status                   ConfirmationStatus @default(PENDING)
+  requiresHighValueConsent Boolean
+  highValueConfirmed       Boolean            @default(false)
+  highValueConfirmedAt     DateTime?
+  expiresAt                DateTime
+  consumedAt               DateTime?
+  invalidatedReason        String?
+  createdAt                DateTime           @default(now())
+
+  user  User   @relation(fields: [userId], references: [id])
+  cart  Cart   @relation(fields: [cartId], references: [id])
+  order Order?
+
+  @@index([cartId, status])
+  @@index([userId, status])
+}
+
+model Order {
+  id               String      @id @default(cuid())
+  userId           String
+  confirmationId   String      @unique
+  restaurantId     String
+  itemsJson        Json
+  totalAmount      Int
+  status           OrderStatus @default(PLACED)
+  placedAt         DateTime    @default(now())
+  estimatedMinutes Int
+  etaSource        String
+  cancelledAt      DateTime?
+
+  user         User              @relation(fields: [userId], references: [id])
+  confirmation OrderConfirmation @relation(fields: [confirmationId], references: [id])
+  restaurant   Restaurant        @relation(fields: [restaurantId], references: [id])
+
+  @@index([userId, placedAt])
+}
+
+model ChatThread {
+  id            String         @id @default(cuid())
+  userId        String
+  turnStatus    ChatTurnStatus @default(IDLE)
+  turnStartedAt DateTime?
+  updatedAt     DateTime       @updatedAt
+  createdAt     DateTime       @default(now())
+
+  user     User          @relation(fields: [userId], references: [id])
+  messages ChatMessage[]
+
+  @@index([userId, id])
+}
+
+model ChatMessage {
+  id            String   @id @default(cuid())
+  threadId      String
+  role          String
+  content       String
+  toolTraceJson Json?
+  createdAt     DateTime @default(now())
+
+  thread ChatThread @relation(fields: [threadId], references: [id])
+
+  @@index([threadId, createdAt])
+}

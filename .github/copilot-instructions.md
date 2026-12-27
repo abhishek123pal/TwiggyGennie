@@ -1,0 +1,18 @@
+- Locked stack: TypeScript/Node.js + PostgreSQL (Neon/Supabase) + Prisma + Stateless Streamable HTTP MCP at /mcp + Genie Web App. No SQLite, no FastAPI.
+- Preserve original dataset IDs (`R001`, `D0001`); upsert idempotently and validate foreign keys.
+- OrderStatus enum MUST be: PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY, DELIVERED, CANCELLED (no CONFIRMED).
+- ConfirmationStatus uses soft-states (PENDING, CONSUMED, INVALIDATED, EXPIRED) — never hard-delete confirmations.
+- `POST /api/eval/token` MUST always create a brand-new isolated User row (no upsert on shared keys). Keep standard M1 signup/login/profile routes alongside it.
+- Re-verify `Authorization: Bearer <token>` on `/mcp` (`GET`, `POST`, `DELETE`) with NO cookie fallback; use `HttpOnly; SameSite=Lax; Secure` cookies (or Bearer) for `web/` REST routes. Never store auth tokens in `localStorage`.
+- Run `/mcp` in stateless per-request Streamable HTTP mode with no shared cross-request `mcp-session-id` state.
+- Define one shared `EMPTY_CART_HASH = sha256("EMPTY_CART")` in `src/lib/hash.ts` and reject `preview_order` on empty carts with `CART_EMPTY`.
+- Support `quantity: 0` in `add_to_cart` and `DELETE /api/cart/items/:dishId` through the same locked cart transaction that increments `version`, recomputes `cart_hash`, and soft-invalidates `PENDING` confirmations.
+- Use `tx.$queryRaw` / `tx.$executeRaw` inside `prisma.$transaction` with strict lock order (`Cart` `FOR UPDATE` -> `OrderConfirmation` `FOR UPDATE` -> `Restaurant` `FOR SHARE`) and bounded retry on `40P01`/`40001`. Always ensure the user's `Cart` row exists (`ON CONFLICT DO NOTHING`) before locking it.
+- In `place_order`, check `(confirmation_id, user_id)` in `Order` FIRST (before TTL): if already committed, return the existing order with `idempotent_replay: true`; return uniform `CONFIRMATION_NOT_FOUND` for every other failure (unknown, expired, wrong user, mutated cart, INVALIDATED/EXPIRED).
+- In `cancel_order`, lock the `Order` row with `FOR UPDATE` alongside `NOW() AS db_now`, compute projected status from `db_now - placedAt`, and allow cancellation ONLY if projected status is `PLACED`, `ACCEPTED`, or `PREPARING`.
+- `highValueConfirmed` (> ₹2,000) is set ONLY via authenticated out-of-band `POST /api/confirmations/:id/confirm-high-value` — never via an MCP tool argument or LLM boolean.
+- Validate `Order.itemsJson` on both write and read with `OrderItemSnapshotSchema`.
+- `safe_alternatives` must use an allowlist projection with NO raw `description` and pass BOTH `name` and `restaurant_name` through `sanitizeLabel()`. Wrap any raw catalog/description text fed to the LLM in `<data>...</data>` tags.
+- Persist `chat.ts` state in Postgres (`ChatThread`/`ChatMessage`) — never an in-memory `Map` — and use an atomic lease (`turnStatus = 'IDLE' OR turnStartedAt < NOW() - INTERVAL '2 minutes'`) so crashed streams never leave a thread stuck in `409 TURN_IN_PROGRESS`.
+- Keep deterministic tests in Vitest (`npm test`) and run live M6 LLM evals in the standalone script `scripts/eval-m6.ts` (`npm run eval:m6`). Compute `estimated_cost_usd` from exact API token usage + `MODEL_PRICING_PER_1M_TOKENS`, and log `violations_blocked` (PASS) separately from `violations_leaked` (FAIL).
+- Always project order status using PostgreSQL `NOW()` elapsed time and include `eta_source` (`prep_plus_haversine`, `restaurant_estimate`, or `fallback_default`) on every cart and order tracking response
